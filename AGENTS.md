@@ -21,17 +21,17 @@ schema, or session-security changes. Grok Build is the second opinion.
 
 ## Context
 
-I use LoseIt (loseit.com) for diet/calorie tracking. There's no official
-API and no working data export on the web app. This project scrapes my
-own account via a headless browser, stores it locally, and exposes it to
-Claude Desktop via MCP — mirroring an existing Garmin MCP setup I already
-have running (same architecture: local Playwright/Python scraper → SQLite
-→ stdio MCP server → `claude_desktop_config.json`).
+I use LoseIt for diet/calorie tracking. There's no official API. This
+project reads my own account through the iOS app's sync API, stores it
+locally, and exposes it to Claude Desktop via MCP — mirroring an existing
+Garmin MCP setup (local Python fetcher → SQLite → stdio MCP server →
+`claude_desktop_config.json`). LoseIt closes the web app on 2026-12-16, so
+the Playwright scraper of loseit.com (`run --browser`) no longer works after
+that date.
 
-**Known constraint:** this scrapes a personal account via the web UI and
-will be fragile against LoseIt UI changes. Flag clearly if something during
-the build makes unattended daily runs non-viable (e.g. LoseIt requires
-solving a CAPTCHA on every login).
+**Known constraint:** the sync format is undocumented protobuf, mapped from
+a traffic capture. Flag clearly if something makes unattended daily runs
+non-viable (e.g. LoseIt requires solving a CAPTCHA on every login).
 
 ## Layout
 
@@ -44,13 +44,17 @@ solving a CAPTCHA on every login).
   endpoint (`sync.loseit.com/account/login`, found by capturing the app's
   traffic). Tokens in `~/.loseit-data/tokens.json`; the access token doubles
   as the web `fn_auth`/`liauth` cookies.
-- `src/scraper.py` — Playwright scraper. `login` prompts for email/password
+- `src/loseit_api.py` — the daily fetch. Pulls changed records from
+  `gateway.loseit.com/user/loseItTransactionBundle` (protobuf), mirrors them
+  in `api_record`, keeps sync state in `api_sync` (`since_ms`,
+  `complete_from`, `water_goal`), and rebuilds days into the four tables.
+  Field numbers are documented at the top of the module.
+- `src/scraper.py` — CLI entry point. `login` prompts for email/password
   and logs in via `auth.py` (`--browser` for the old headed-browser login);
-  `run` refreshes the token, then fetches yesterday
-  (or `--since YYYY-MM-DD`), `--headed` for a visible browser. `fetch_day`,
-  `fetch_weight`, and `fetch_water` read the live site. Individual exercise
-  entries are deliberately not scraped; only the day's exercise-calorie
-  total is kept, so remaining calories match LoseIt's own figure.
+  `run` syncs from the API through yesterday (or `--since YYYY-MM-DD`).
+  `run --browser [--headed]` is the old Playwright scraper of loseit.com,
+  dead after 2026-12-16. Individual exercise entries are deliberately not
+  stored; only the day's exercise-calorie total is kept.
 - `src/daily_email.py` — renders one stored day as the bot-parsable
   `loseit-daily/1` email body; `run-scraper.sh` sends it to
   `LOSEIT_DAILY_SUMMARY_EMAIL` after a successful run. Changing the format
@@ -62,20 +66,25 @@ solving a CAPTCHA on every login).
   never commit a real address.
 - `requirements.txt` — playwright, mcp, httpx (token API).
 
-## Changing the scraper
+## Changing the API sync
 
-When LoseIt's UI changes, re-record selectors with
-`playwright codegen --load-storage=~/.loseit-data/state.json https://www.loseit.com`
-and confirm URL patterns and date formats with Rob rather than assuming.
-Test on a few recent days with `python src/scraper.py run --since <date> --headed`,
-then check the stored rows:
+When LoseIt changes the sync format, recapture the app's traffic rather than
+guessing: install the LoseIt iPhone app on the Mini (Apple Silicon runs it),
+run `mitmdump --allow-hosts 'loseit\.com' -w loseit.flow` with the
+Ethernet HTTP/HTTPS proxy pointed at it and its CA trusted in the login
+keychain, then use the app. Turn the proxy off and delete the CA afterwards.
+Don't call the token refresh in a loop: LoseIt answers HTTP 429 after a
+handful of refreshes.
+
+Check a change against stored days (back up `loseit.db` first):
 
 ```
+.venv/bin/python src/scraper.py run --since <date>
 sqlite3 ~/.loseit-data/loseit.db "SELECT * FROM daily_summary ORDER BY date DESC LIMIT 5;"
 sqlite3 ~/.loseit-data/loseit.db "SELECT * FROM food_log ORDER BY date DESC LIMIT 10;"
 ```
 
-A change is done when 2-3 real days match loseit.com by hand and a headless
+A change is done when 2-3 real days match the LoseIt app by hand and a
 `run` succeeds (that is how it runs daily). Logs: `~/.loseit-data/logs/`.
 
 The MCP server is wired into Claude Desktop through
@@ -84,8 +93,8 @@ also holds other `mcpServers` entries (`garmin`): merge, don't overwrite.
 
 ## Guardrails
 
-- Don't guess at LoseIt's DOM structure — always drive it from what we
-  actually observe together via codegen or by inspecting real page output.
+- Don't guess at LoseIt's sync fields — map them from a real capture and
+  check them against stored days.
 - Don't weaken session security (e.g. don't print or log my LoseIt
   password or tokens; `.env`/`state.json`/`tokens.json` should stay out of any git commit —
   confirm `.gitignore` covers them if I decide to put this in git).
@@ -93,6 +102,5 @@ also holds other `mcpServers` entries (`garmin`): merge, don't overwrite.
   unattended (recurring CAPTCHA, email verification each time), stop and
   tell me — that changes whether the daily scheduled run is viable at all,
   and I'd rather know than have it silently fail every morning.
-- Cross-check scraped numbers against the real LoseIt UI before calling
-  any step done — don't assume selectors worked just because the script
-  ran without throwing.
+- Cross-check synced numbers against the LoseIt app before calling any step
+  done — don't assume a field mapping is right because the run didn't throw.

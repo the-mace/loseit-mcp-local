@@ -31,10 +31,11 @@ Run modes:
   python scraper.py login --browser
                                 -> old flow: headed browser, log in manually;
                                     no refresh token, so it lasts 14 days
-  python scraper.py run         -> headless run: fetch + store data for
-                                    yesterday (or --since YYYY-MM-DD)
-  python scraper.py run --headed -> same as run, but visible browser
-                                     (useful while you're still tuning selectors)
+  python scraper.py run         -> sync from the app API (loseit_api.py) and
+                                    store yesterday (or --since YYYY-MM-DD)
+  python scraper.py run --browser [--headed]
+                                -> old path: scrape loseit.com, which LoseIt
+                                    shuts down on 2026-12-16
 """
 import argparse
 import getpass
@@ -872,7 +873,8 @@ if __name__ == "__main__":
     login_p.add_argument("--browser", action="store_true", help="log in by hand in a headed browser (no refresh token; lasts 14 days)")
     run_p = sub.add_parser("run")
     run_p.add_argument("--since", type=str, default=None, help="YYYY-MM-DD, defaults to the last recorded date (re-fetched in case it was edited) through yesterday")
-    run_p.add_argument("--headed", action="store_true")
+    run_p.add_argument("--headed", action="store_true", help="with --browser: show the browser")
+    run_p.add_argument("--browser", action="store_true", help="scrape loseit.com instead of the app API (the web app closes 2026-12-16)")
     args = parser.parse_args()
 
     if args.cmd == "login":
@@ -885,4 +887,8 @@ if __name__ == "__main__":
         # for a few days, or a stretch of failed runs) up through
         # yesterday in the same pass.
         since = resolve_since(args.since)
-        run(since, args.headed)
+        if args.browser:
+            run(since, args.headed)
+        else:
+            import loseit_api
+            loseit_api.run(since)

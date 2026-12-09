@@ -1,12 +1,14 @@
 # LoseIt local MCP
 
-A local pipeline: Playwright scrapes your LoseIt data daily → stores it in
-SQLite → an MCP server reads it into Claude Desktop. There is no public
-LoseIt API, so this reads your own account through the web UI and keeps
-the data on your machine. Login goes through the token endpoint the LoseIt
-iOS app uses, and the scraper refreshes that token on every run, so the
-daily job stays signed in without a manual re-login every 14 days. The
-scraper may need updates if LoseIt changes their site.
+A local pipeline: a daily job pulls your LoseIt data → stores it in SQLite →
+an MCP server reads it into Claude Desktop. There is no public LoseIt API, so
+this reads your own account through the sync API the LoseIt iOS app uses
+(captured from the app's traffic) and keeps the data on your machine. LoseIt
+closes its web app on 2026-12-16; the older Playwright scraper of
+loseit.com is still there behind `run --browser` but stops working then.
+Login goes through the app's token endpoint and the token is refreshed
+before it expires, so the daily job stays signed in on its own. The sync
+format is undocumented and may need updates if LoseIt changes the app.
 
 **License:** MIT (see [LICENSE](LICENSE)).
 
@@ -47,30 +49,27 @@ python src/scraper.py login
 Enter your LoseIt email and password at the prompt (the password is not
 shown or stored). This logs in through the same token endpoint the iOS app
 uses, which has no CAPTCHA, and saves an access/refresh token pair to
-`~/.loseit-data/tokens.json` (mode 600). Every `run` trades the refresh
-token for a new 14-day access token and writes it into the browser session
-at `~/.loseit-data/state.json`, so daily runs stay logged in on their own.
+`~/.loseit-data/tokens.json` (mode 600). When the 14-day access token is
+within two days of expiring, `run` trades the refresh token for a new one
+(LoseIt rate-limits that endpoint, so it is not called on every run).
 
 `python src/scraper.py login --browser` is the old flow: log in by hand in
 a real browser window. It gets no refresh token, so it lasts 14 days.
 
-## 3. Run the scraper
-
-Selectors in `src/scraper.py` were captured against LoseIt's GWT web UI and
-**will break** when that DOM changes. If a run fails after a LoseIt deploy,
-re-record with:
+## 3. Run a sync
 
 ```bash
-playwright codegen --load-storage=~/.loseit-data/state.json https://www.loseit.com
+python src/scraper.py run
 ```
 
-…and update the locators in `src/scraper.py`.
-
-Test on a small range first, with a visible browser:
-
-```bash
-python src/scraper.py run --since 2026-07-10 --headed
-```
+This pulls every change since the last run from LoseIt's app sync API
+(`src/loseit_api.py`) and rebuilds the affected days, plus every day from
+the last stored date through yesterday (`--since YYYY-MM-DD` to start
+earlier). The first run pulls a year of changes (a few MB) and fills that
+year in. LoseIt returns records that *changed* since a time rather than
+records *for* a day, so each record is mirrored in the `api_record` table
+and days are built from the mirror; days older than the first pull keep
+what was stored before.
 
 Check the data landed correctly:
 
@@ -78,11 +77,8 @@ Check the data landed correctly:
 sqlite3 ~/.loseit-data/loseit.db "SELECT * FROM daily_summary ORDER BY date DESC LIMIT 5;"
 ```
 
-Headless (how the scheduled job runs):
-
-```bash
-python src/scraper.py run
-```
+`python src/scraper.py run --browser [--headed]` runs the old loseit.com
+scraper instead. It only works until the web app closes on 2026-12-16.
 
 ## 4. Schedule the daily run (+ optional email alerts)
 
@@ -197,13 +193,17 @@ Fully quit and reopen Claude Desktop. You should see 4 tools under a
 ## Notes
 
 - The MCP server only ever reads local SQLite — it never talks to LoseIt
-  itself. All the network activity is in `scraper.py`, run on its own
-  schedule.
-- Scope: daily summary (including aggregate exercise calories burned and
-  the day's nutrient totals from the My Nutrients tab: protein, carbs, fat,
-  saturated fat, fiber, sugars, sodium, cholesterol), food log, weight, and
-  water. Food log rows carry calories only; per-item nutrients are not
-  scraped. Individual exercise entries are not scraped.
+  itself. All the network activity is in `loseit_api.py` (and the old
+  `scraper.py` browser path), run on its own schedule.
+- Scope: daily summary (budget, food and exercise calories from LoseIt's
+  daily totals; protein, carbs, fat, saturated fat, fiber, sugars, sodium
+  and cholesterol summed from the day's food entries), food log (with brand
+  and per-item protein, carbs and fat), weight, water and daily notes.
+  Individual exercise entries are not stored.
+- Weight is stored for days with a weigh-in only. Water comes from LoseIt's
+  water goal, which the first sync identifies by matching its values against
+  water already stored (goal definitions are older than any pull LoseIt
+  allows); until then water is skipped with a message.
 - Persistent logs live under `~/.loseit-data/logs/`. Success stamp:
   `~/.loseit-data/last_success`.
 - If LoseIt rejects the saved refresh token (for example after a password
@@ -211,13 +211,10 @@ Fully quit and reopen Claude Desktop. You should see 4 tools under a
   `run` fails with a message saying so; redo step 2
   (`.venv/bin/python src/scraper.py login`), then
   `.venv/bin/python src/scraper.py run` to catch up.
-- Each fetched day's food log is replaced with exactly what LoseIt shows,
-  so edited and deleted entries drop out. A day is only replaced when its
-  meal list loaded and adds up to the day's Food total.
-- A weight that matches the previous day's is stored as a real weigh-in.
-  A day with no weigh-in stores no weight and does not fail the run.
-- If the food log, Weight, or Water Intake widget can't be read for a day
-  (usually a LoseIt redeploy), `run` still saves everything else, then
-  exits non-zero naming the widget and days, so the failure alert fires.
+- Each rebuilt day's food log is replaced with exactly what LoseIt has, so
+  edited and deleted entries drop out.
+- A day from `--since` through yesterday with no LoseIt daily-totals record
+  (nothing logged, or the phone has not synced yet) makes `run` exit
+  non-zero after saving everything else, so the failure alert fires.
 - After a Playwright version bump, run `.venv/bin/python -m playwright install chromium`
   or the next `run` fails with "Executable doesn't exist".
