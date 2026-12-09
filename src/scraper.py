@@ -772,6 +772,22 @@ def _open_logged_in_home(page) -> None:
             page.wait_for_timeout(_HOME_RETRY_PAUSE_MS)
 
 
+def _dismiss_shutdown_notice(page, timeout_ms: int = 5000) -> None:
+    """Close LoseIt's "web app closes on December 16" modal if it shows.
+
+    The full-screen overlay (added 2026-12) intercepts clicks on the day
+    arrows, so _goto_date times out until "Continue for now" is pressed.
+    It can render a moment after the dashboard, hence the short wait.
+    """
+    button = page.get_by_role("dialog").get_by_role("button", name="Continue for now")
+    try:
+        button.wait_for(state="visible", timeout=timeout_ms)
+    except PlaywrightTimeoutError:
+        return
+    button.click()
+    page.get_by_role("dialog").wait_for(state="detached", timeout=timeout_ms)
+
+
 def resolve_since(since: str | None, today: date | None = None) -> date:
     """Start date for a run: explicit --since, else last stored daily_summary
     date (re-fetched in case it was edited), else 7 days before today.
@@ -821,6 +837,7 @@ def run(since: date, headed: bool):
         context = browser.new_context(storage_state=str(STATE_PATH))
         page = context.new_page()
         _open_logged_in_home(page)
+        _dismiss_shutdown_notice(page)
 
         missing = []
         while d < today:

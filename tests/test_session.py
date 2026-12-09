@@ -137,3 +137,40 @@ def test_open_home_raises_after_three_timeouts(monkeypatch):
         _open_logged_in_home(page)
     assert len(page.calls) == 3
     assert page.waits == [2000, 2000]
+
+
+class _Locator:
+    def __init__(self, page, visible):
+        self.page, self.visible = page, visible
+
+    def get_by_role(self, role, name=None):
+        return self
+
+    def wait_for(self, state, timeout):
+        self.page.waited.append(state)
+        if state == "visible" and not self.visible:
+            raise PlaywrightTimeoutError("timeout")
+
+    def click(self):
+        self.page.clicked = True
+
+
+class _NoticePage:
+    def __init__(self, visible):
+        self.visible, self.waited, self.clicked = visible, [], False
+
+    def get_by_role(self, role, name=None):
+        return _Locator(self, self.visible)
+
+
+def test_dismiss_shutdown_notice_clicks_continue():
+    page = _NoticePage(visible=True)
+    scraper._dismiss_shutdown_notice(page)
+    assert page.clicked
+    assert page.waited == ["visible", "detached"]
+
+
+def test_dismiss_shutdown_notice_absent_is_noop():
+    page = _NoticePage(visible=False)
+    scraper._dismiss_shutdown_notice(page)
+    assert not page.clicked
