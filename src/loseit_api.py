@@ -1,12 +1,12 @@
 """Read LoseIt data from the mobile app's sync API instead of the web app.
 
-LoseIt closes its web app on 2026-12-16. The iOS app keeps a local copy
+LoseIt closed its web app on 2026-12-16. The iOS app keeps a local copy
 of the account and syncs it through one endpoint: POST a protobuf
 "transaction bundle" holding {2: since_ms, 4: user_id} to
 gateway.loseit.com/user/loseItTransactionBundle and the reply carries every
 record *changed* since that time (not every record *for* a day). Field
 numbers below were mapped from a mitmproxy capture of the app (2026-12-09)
-and checked against days the web scraper had stored.
+and checked against days the old web scraper had stored.
 
 Because a pull returns changes, not days, each record is kept in a local
 mirror (`api_record`) and the daily tables are rebuilt from it. A day is only
@@ -301,7 +301,7 @@ def _token_claims(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
 
 
-def access_token(state_path, tokens_path=auth.TOKENS_PATH, now: float | None = None) -> dict:
+def access_token(tokens_path=auth.TOKENS_PATH, now: float | None = None) -> dict:
     """Saved tokens with an access token good for at least two more days.
 
     Refreshes only when the token is close to expiry. LoseIt rate-limits the
@@ -316,7 +316,7 @@ def access_token(state_path, tokens_path=auth.TOKENS_PATH, now: float | None = N
     if exp - now > REFRESH_WITHIN_S:
         return tokens
     try:
-        auth.refresh_session(state_path, tokens_path)
+        auth.refresh_session(tokens_path)
         return auth.load_tokens(tokens_path)
     except (auth.AuthError, httpx.HTTPError) as exc:
         if exp > now:
@@ -406,10 +406,8 @@ def sync(since: date, today: date | None = None, client: httpx.Client | None = N
     """Pull changes, then rebuild every covered day from `since` through
     yesterday plus any older covered day that changed. Returns the dates
     with no daily-totals record (nothing logged, or not synced yet)."""
-    from scraper import STATE_PATH
-
     today = today or date.today()
-    tokens = access_token(STATE_PATH)
+    tokens = access_token()
     conn = _conn()
     try:
         last = _get_state(conn, "since_ms")

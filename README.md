@@ -4,9 +4,8 @@ A local pipeline: a daily job pulls your LoseIt data → stores it in SQLite →
 an MCP server reads it into Claude Desktop. There is no public LoseIt API, so
 this reads your own account through the sync API the LoseIt iOS app uses
 (captured from the app's traffic) and keeps the data on your machine. LoseIt
-closes its web app on 2026-12-16; the older Playwright scraper of
-loseit.com is still there behind `run --browser` but stops working then.
-Login goes through the app's token endpoint and the token is refreshed
+closed its web app on 2026-12-16, so the old Playwright scraper of
+loseit.com has been removed. Login goes through the app's token endpoint and the token is refreshed
 before it expires, so the daily job stays signed in on its own. The sync
 format is undocumented and may need updates if LoseIt changes the app.
 
@@ -18,15 +17,14 @@ Dependabot opens weekly PRs for Python packages and GitHub Actions, plus
 security updates as they appear. CI runs the unit tests on every PR (including
 Dependabot’s). When that CI run succeeds, a separate workflow auto-approves
 and squash-merges Dependabot PRs — so broken bumps never merge, and tests
-are only defined in one place. Re-run `pip install -r requirements.txt` (and
-`playwright install chromium` after Playwright bumps) on machines that
-already have a checkout.
+are only defined in one place. Re-run `pip install -r requirements.txt` on
+machines that already have a checkout.
 
 ## Privacy note
 
-Login tokens (`tokens.json`), session cookies (`state.json`), SQLite
-food/weight history, and logs live under `~/.loseit-data/` (outside this
-repo). Do not commit that directory, any `tokens.json` or `state.json`, or
+Login tokens (`tokens.json`), SQLite food/weight history, and logs live
+under `~/.loseit-data/` (outside this repo). Do not commit that directory,
+any `tokens.json` (or a `state.json` left over from the old scraper), or
 `*.db` files. Your password is never stored. The included `.gitignore` is set up to keep
 them out.
 
@@ -37,7 +35,6 @@ cd /path/to/loseit-mcp-local
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-playwright install chromium
 ```
 
 ## 2. Log in once
@@ -52,9 +49,6 @@ uses, which has no CAPTCHA, and saves an access/refresh token pair to
 `~/.loseit-data/tokens.json` (mode 600). When the 14-day access token is
 within two days of expiring, `run` trades the refresh token for a new one
 (LoseIt rate-limits that endpoint, so it is not called on every run).
-
-`python src/scraper.py login --browser` is the old flow: log in by hand in
-a real browser window. It gets no refresh token, so it lasts 14 days.
 
 ## 3. Run a sync
 
@@ -76,9 +70,6 @@ Check the data landed correctly:
 ```bash
 sqlite3 ~/.loseit-data/loseit.db "SELECT * FROM daily_summary ORDER BY date DESC LIMIT 5;"
 ```
-
-`python src/scraper.py run --browser [--headed]` runs the old loseit.com
-scraper instead. It only works until the web app closes on 2026-12-16.
 
 ## 4. Schedule the daily run (+ optional email alerts)
 
@@ -193,8 +184,8 @@ Fully quit and reopen Claude Desktop. You should see 4 tools under a
 ## Notes
 
 - The MCP server only ever reads local SQLite — it never talks to LoseIt
-  itself. All the network activity is in `loseit_api.py` (and the old
-  `scraper.py` browser path), run on its own schedule.
+  itself. All the network activity is in `auth.py` and `loseit_api.py`, run on its
+  own schedule.
 - Scope: daily summary (budget, food and exercise calories from LoseIt's
   daily totals; protein, carbs, fat, saturated fat, fiber, sugars, sodium
   and cholesterol summed from the day's food entries), food log (with brand
@@ -216,5 +207,3 @@ Fully quit and reopen Claude Desktop. You should see 4 tools under a
 - A day from `--since` through yesterday with no LoseIt daily-totals record
   (nothing logged, or the phone has not synced yet) makes `run` exit
   non-zero after saving everything else, so the failure alert fires.
-- After a Playwright version bump, run `.venv/bin/python -m playwright install chromium`
-  or the next `run` fails with "Executable doesn't exist".

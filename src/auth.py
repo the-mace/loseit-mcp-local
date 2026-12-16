@@ -7,10 +7,8 @@ takes username/password; grant_type=refresh_token takes refresh_token and
 also requires the current access_token (without it the server answers 400
 "INVALID_ARGUMENT: missing access_token"). Both return JSON
 {access_token, refresh_token, expires_in, ...} where the access token is a
-14-day JWT, and both Set-Cookie fn_auth/liauth/fn_authed on .loseit.com
-carrying that same access token, which is what www.loseit.com reads. A
-refresh restarts the 14-day clock and, so far, returns the same refresh
-token. Unlike the web login form, this endpoint has no reCAPTCHA.
+14-day JWT. A refresh restarts the 14-day clock and, so far, returns the
+same refresh token. Unlike the web login form, this endpoint has no reCAPTCHA.
 
 Tokens live in ~/.loseit-data/tokens.json (mode 600). The password is
 never stored.
@@ -19,15 +17,12 @@ import json
 import os
 import uuid
 from datetime import datetime
-from email.utils import parsedate_to_datetime
-from http.cookies import SimpleCookie
 from pathlib import Path
 
 import httpx
 
 LOGIN_URL = "https://sync.loseit.com/account/login"
 TOKENS_PATH = Path.home() / ".loseit-data" / "tokens.json"
-AUTH_COOKIE_NAMES = frozenset({"fn_auth", "liauth", "fn_authed"})
 # Headers copied from the iOS app (running on a Mac) so requests look like
 # the client this endpoint was built for.
 APP_VERSION = "18.5.400.8831"
@@ -55,31 +50,7 @@ def _headers(device_id: str) -> dict:
     }
 
 
-def _cookies_from(resp: httpx.Response) -> list[dict]:
-    """Auth Set-Cookie headers as Playwright storage_state cookies."""
-    out = []
-    for raw in resp.headers.get_list("set-cookie"):
-        parsed = SimpleCookie()
-        parsed.load(raw)
-        for name, m in parsed.items():
-            if name not in AUTH_COOKIE_NAMES:
-                continue
-            domain = m["domain"] or "loseit.com"
-            expires = parsedate_to_datetime(m["expires"]).timestamp() if m["expires"] else -1
-            out.append({
-                "name": name,
-                "value": m.value,
-                "domain": "." + domain.lstrip("."),
-                "path": m["path"] or "/",
-                "expires": expires,
-                "httpOnly": bool(m["httponly"]),
-                "secure": bool(m["secure"]),
-                "sameSite": (m["samesite"] or "Lax").capitalize(),
-            })
-    return out
-
-
-def _token_request(form: dict, device_id: str, client: httpx.Client | None) -> tuple[dict, list[dict]]:
+def _token_request(form: dict, device_id: str, client: httpx.Client | None) -> dict:
     owns = client is None
     client = client or httpx.Client(timeout=30)
     try:
@@ -100,7 +71,7 @@ def _token_request(form: dict, device_id: str, client: httpx.Client | None) -> t
     body = resp.json()
     if "access_token" not in body:
         raise AuthError("LoseIt login response had no access_token.")
-    return body, _cookies_from(resp)
+    return body
 
 
 def load_tokens(path: Path = TOKENS_PATH) -> dict | None:
@@ -118,32 +89,16 @@ def save_tokens(tokens: dict, path: Path = TOKENS_PATH) -> None:
     os.chmod(path, 0o600)
 
 
-def write_auth_cookies(state_path: Path, cookies: list[dict]) -> None:
-    """Replace the auth cookies in a Playwright storage_state file, keeping
-    every other cookie and origin. Creates the file if missing."""
-    try:
-        state = json.loads(state_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        state = {"cookies": [], "origins": []}
-    names = {c["name"] for c in cookies}
-    state["cookies"] = [c for c in state.get("cookies", []) if c.get("name") not in names] + cookies
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(state_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(state, f)
-
-
 def password_login(
     username: str,
     password: str,
-    state_path: Path,
     tokens_path: Path = TOKENS_PATH,
     client: httpx.Client | None = None,
 ) -> None:
-    """Log in with email/password, save tokens, and seed the browser session."""
+    """Log in with email/password and save the tokens."""
     existing = load_tokens(tokens_path) or {}
     device_id = existing.get("device_id") or str(uuid.uuid4()).upper()
-    body, cookies = _token_request(
+    body = _token_request(
         {"grant_type": "password", "username": username, "password": password},
         device_id,
         client,
@@ -157,21 +112,19 @@ def password_login(
         },
         tokens_path,
     )
-    write_auth_cookies(state_path, cookies)
 
 
 def refresh_session(
-    state_path: Path,
     tokens_path: Path = TOKENS_PATH,
     client: httpx.Client | None = None,
 ) -> bool:
-    """Trade the saved refresh token for a new 14-day access token and write
-    it into the browser session. Returns False when there are no saved
-    tokens (browser-only login); raises AuthError when LoseIt rejects them."""
+    """Trade the saved refresh token for a new 14-day access token. Returns
+    False when there are no saved tokens; raises AuthError when LoseIt
+    rejects them."""
     tokens = load_tokens(tokens_path)
     if not tokens or not tokens.get("refresh_token"):
         return False
-    body, cookies = _token_request(
+    body = _token_request(
         {
             "grant_type": "refresh_token",
             "refresh_token": tokens["refresh_token"],
@@ -183,5 +136,4 @@ def refresh_session(
     tokens["access_token"] = body["access_token"]
     tokens["refresh_token"] = body.get("refresh_token") or tokens["refresh_token"]
     save_tokens(tokens, tokens_path)
-    write_auth_cookies(state_path, cookies)
     return True

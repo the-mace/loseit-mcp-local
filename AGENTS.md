@@ -15,8 +15,7 @@ schema, or session-security changes. Grok Build is the second opinion.
 ## Repo specifics
 
 - After a pull that touches `requirements.txt`:
-  `source .venv/bin/activate && pip install -r requirements.txt`, and if
-  Playwright changed, `python -m playwright install chromium`.
+  `source .venv/bin/activate && pip install -r requirements.txt`.
 - Tests: `.venv/bin/python -m pytest` (CI runs the same suite).
 
 ## Context
@@ -25,9 +24,9 @@ I use LoseIt for diet/calorie tracking. There's no official API. This
 project reads my own account through the iOS app's sync API, stores it
 locally, and exposes it to Claude Desktop via MCP — mirroring an existing
 Garmin MCP setup (local Python fetcher → SQLite → stdio MCP server →
-`claude_desktop_config.json`). LoseIt closes the web app on 2026-12-16, so
-the Playwright scraper of loseit.com (`run --browser`) no longer works after
-that date.
+`claude_desktop_config.json`). LoseIt closed its web app on 2026-12-16; the
+Playwright scraper of loseit.com was removed then, and the API sync is the
+only path.
 
 **Known constraint:** the sync format is undocumented protobuf, mapped from
 a traffic capture. Flag clearly if something makes unattended daily runs
@@ -42,18 +41,16 @@ non-viable (e.g. LoseIt requires solving a CAPTCHA on every login).
   `get_water_log`.
 - `src/auth.py` — login and token refresh through the iOS app's OAuth
   endpoint (`sync.loseit.com/account/login`, found by capturing the app's
-  traffic). Tokens in `~/.loseit-data/tokens.json`; the access token doubles
-  as the web `fn_auth`/`liauth` cookies.
+  traffic). Tokens in `~/.loseit-data/tokens.json`.
 - `src/loseit_api.py` — the daily fetch. Pulls changed records from
   `gateway.loseit.com/user/loseItTransactionBundle` (protobuf), mirrors them
   in `api_record`, keeps sync state in `api_sync` (`since_ms`,
   `complete_from`, `water_goal`), and rebuilds days into the four tables.
   Field numbers are documented at the top of the module.
-- `src/scraper.py` — CLI entry point. `login` prompts for email/password
-  and logs in via `auth.py` (`--browser` for the old headed-browser login);
-  `run` syncs from the API through yesterday (or `--since YYYY-MM-DD`).
-  `run --browser [--headed]` is the old Playwright scraper of loseit.com,
-  dead after 2026-12-16. Individual exercise entries are deliberately not
+- `src/scraper.py` — CLI entry point (name kept for launchd and
+  `run-scraper.sh`). `login` prompts for email/password and logs in via
+  `auth.py`; `run` syncs from the API through yesterday (or
+  `--since YYYY-MM-DD`). Individual exercise entries are deliberately not
   stored; only the day's exercise-calorie total is kept.
 - `src/daily_email.py` — renders one stored day as the bot-parsable
   `loseit-daily/1` email body; `run-scraper.sh` sends it to
@@ -64,7 +61,7 @@ non-viable (e.g. LoseIt requires solving a CAPTCHA on every login).
   (labels: `com.loseit-mcp.scraper`, `com.loseit-mcp.scraper-health`).
   `--email` / `--summary-email` put the addresses in the plist env only;
   never commit a real address.
-- `requirements.txt` — playwright, mcp, httpx (token API).
+- `requirements.txt` — mcp, httpx (token and sync API), pytest.
 
 ## Changing the API sync
 
@@ -96,7 +93,7 @@ also holds other `mcpServers` entries (`garmin`): merge, don't overwrite.
 - Don't guess at LoseIt's sync fields — map them from a real capture and
   check them against stored days.
 - Don't weaken session security (e.g. don't print or log my LoseIt
-  password or tokens; `.env`/`state.json`/`tokens.json` should stay out of any git commit —
+  password or tokens; `.env`/`tokens.json` (and any leftover `state.json`) should stay out of any git commit —
   confirm `.gitignore` covers them if I decide to put this in git).
 - If LoseIt's login flow requires solving anything that can't run
   unattended (recurring CAPTCHA, email verification each time), stop and

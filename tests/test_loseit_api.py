@@ -137,7 +137,7 @@ def test_access_token_skips_refresh_while_valid(tmp_path, monkeypatch):
     path = tmp_path / "tokens.json"
     auth.save_tokens({"device_id": "D", "access_token": _jwt(10 * 86400), "refresh_token": "r"}, path)
     monkeypatch.setattr(auth, "refresh_session", lambda *a, **k: pytest.fail("refreshed"))
-    assert api.access_token(tmp_path / "state.json", path, now=0)["refresh_token"] == "r"
+    assert api.access_token(path, now=0)["refresh_token"] == "r"
 
 
 def test_access_token_keeps_unexpired_token_when_refresh_is_rate_limited(tmp_path, monkeypatch):
@@ -149,7 +149,7 @@ def test_access_token_keeps_unexpired_token_when_refresh_is_rate_limited(tmp_pat
         raise auth.AuthError("LoseIt refresh_token login failed (HTTP 429).")
 
     monkeypatch.setattr(auth, "refresh_session", limited)
-    assert api.access_token(tmp_path / "state.json", path, now=0)["access_token"] == token
+    assert api.access_token(path, now=0)["access_token"] == token
 
 
 def test_access_token_expired_and_refresh_fails_raises(tmp_path, monkeypatch):
@@ -157,7 +157,7 @@ def test_access_token_expired_and_refresh_fails_raises(tmp_path, monkeypatch):
     auth.save_tokens({"device_id": "D", "access_token": _jwt(10), "refresh_token": "r"}, path)
     monkeypatch.setattr(auth, "refresh_session", lambda *a, **k: (_ for _ in ()).throw(auth.AuthError("no")))
     with pytest.raises(api.ApiError):
-        api.access_token(tmp_path / "state.json", path, now=100)
+        api.access_token(path, now=100)
 
 
 def _client(bodies, seen):
